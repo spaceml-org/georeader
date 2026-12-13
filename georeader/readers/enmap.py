@@ -404,7 +404,11 @@ class EnMAP:
     swir_file : str
         Path to the SWIR GeoTIFF file (derived from xml_file).
     fs : fsspec.AbstractFileSystem
-        Filesystem for file access (local or cloud storage).
+        Filesystem used for the existence checks and to read the XML metadata
+        (local or cloud storage). It is not used to open the rasters.
+    rio_env_options : Optional[Dict[str, str]]
+        GDAL config options (e.g. cloud credentials) used to open the SWIR,
+        VNIR and product rasters. ``None`` uses ``RIO_ENV_OPTIONS_DEFAULT``.
     vnir : RasterioReader
         Reader for VNIR spectral image.
     swir : RasterioReader
@@ -510,6 +514,19 @@ class EnMAP:
         >>> fs = gcsfs.GCSFileSystem()
         >>> enmap = EnMAP('gs://bucket/ENMAP-METADATA.XML', fs=fs)
 
+    For cloud paths, ``fs`` only reads the XML; GDAL opens the rasters, so pass
+    its credentials in ``rio_env_options`` (e.g. Azure with a SAS token)::
+
+        >>> import adlfs
+        >>> from georeader.rasterio_reader import RIO_ENV_OPTIONS_DEFAULT
+        >>>
+        >>> fs = adlfs.AzureBlobFileSystem(account_name="myaccount", sas_token=sas)
+        >>> rio_env_options = {**RIO_ENV_OPTIONS_DEFAULT,
+        ...                    "AZURE_STORAGE_ACCOUNT": "myaccount",
+        ...                    "AZURE_STORAGE_SAS_TOKEN": sas}
+        >>> enmap = EnMAP('az://container/ENMAP-METADATA.XML', fs=fs,
+        ...               rio_env_options=rio_env_options)
+
     See Also
     --------
     georeader.readers.emit.EMITImage : EMIT hyperspectral reader
@@ -531,8 +548,10 @@ class EnMAP:
         window_focus: Optional[Window] = None,
         fs: Optional[fsspec.AbstractFileSystem] = None,
         cache_radiance: bool = False,
+        rio_env_options: Optional[Dict[str, str]] = None,
     ) -> None:
         self.xml_file = xml_file
+        self.rio_env_options = rio_env_options
         self.by_folder = by_folder
         if not self.xml_file.endswith(".xml") and not self.xml_file.endswith(".XML"):
             raise ValueError(
@@ -577,7 +596,11 @@ class EnMAP:
                 self.swir_file
             ), f"File {self.swir_file} does not exist"
 
-        self.swir = RasterioReader(self.swir_file, window_focus=window_focus)
+        self.swir = RasterioReader(
+            self.swir_file,
+            window_focus=window_focus,
+            rio_env_options=self.rio_env_options,
+        )
 
         if self.by_folder:
             self.vnir = RasterioReader(
@@ -586,11 +609,13 @@ class EnMAP:
                     PRODUCT_FOLDERS["SPECTRAL_IMAGE_VNIR"],
                 ),
                 window_focus=window_focus,
+                rio_env_options=self.rio_env_options,
             )
         else:
             self.vnir = RasterioReader(
                 self.swir_file.replace("SPECTRAL_IMAGE_SWIR", "SPECTRAL_IMAGE_VNIR"),
                 window_focus=window_focus,
+                rio_env_options=self.rio_env_options,
             )
 
         with self.fs.open(self.xml_file) as fh:
@@ -744,7 +769,9 @@ class EnMAP:
                     "SPECTRAL_IMAGE_SWIR", product_name
                 )
             raster_product = RasterioReader(
-                product_path, window_focus=self.window_focus
+                product_path,
+                window_focus=self.window_focus,
+                rio_env_options=self.rio_env_options,
             ).load()
 
         # https://github.com/GFZ/enpt/blob/main/enpt/model/images/images_sensorgeo.py#L327
