@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.3](https://github.com/spaceml-org/georeader/compare/v2.4.2...v2.4.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **enmap:** pass rio_env_options to the SWIR, VNIR and product readers ([#105](https://github.com/spaceml-org/georeader/issues/105)) ([bbce1b2](https://github.com/spaceml-org/georeader/commit/bbce1b204b7e95e9135f8b3459d96682de8c7aea))
+
 ## [2.4.2](https://github.com/spaceml-org/georeader/compare/v2.4.1...v2.4.2) (2026-10-19)
 
 
