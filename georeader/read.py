@@ -1539,11 +1539,12 @@ def read_reproject(
             # Uses inverse transform: geo coords → pixel coords
             x_dst, y_dst = dst_transform.c, dst_transform.f
             col_off, row_off = ~transform_data * (x_dst, y_dst)
-            window_in_data = rasterio.windows.Window(col_off, row_off, window_out.width, window_out.height)
 
-            # Only use fast path if offsets are exact integers (grids align)
-            if _is_exact_round(window_in_data.row_off) and _is_exact_round(window_in_data.col_off):
-                window_in_data = window_in_data.round_offsets(op="floor", pixel_precision=PIXEL_PRECISION)
+            # Snap floating-point noise only when both offsets are integral at pixel precision.
+            if _is_exact_round(row_off) and _is_exact_round(col_off):
+                window_in_data = rasterio.windows.Window(
+                    round(col_off), round(row_off), window_out.width, window_out.height
+                )
                 return read_from_window(data_in, window_in_data, return_only_data=return_only_data, trigger_load=True)
 
     # ─────────────────────────────────────────────────────────────────────────

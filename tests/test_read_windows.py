@@ -6,8 +6,10 @@ These tests verify window computation from various inputs (bounds, polygon, cent
 
 import numpy as np
 import pytest
+import rasterio.warp
 import rasterio.windows
-from rasterio.transform import from_origin
+from rasterio.enums import Resampling
+from rasterio.transform import Affine, from_origin
 from shapely.geometry import MultiPolygon, Polygon, box
 
 from georeader import read
@@ -322,6 +324,61 @@ class TestResize:
         result = read.resize(sample_geodata, resolution_dst=2.0, window_out=window_out)
 
         assert result.shape == (3, 50, 50)
+
+
+class TestReadReprojectOffsets:
+    @pytest.fixture
+    def source(self):
+        ramp = np.arange(100, dtype=np.float32).reshape(10, 10)
+        data = np.stack([ramp, 200 - ramp])
+        data[0, 3:5, 3:5] = -9999
+        return GeoTensor(
+            data, transform=from_origin(500000, 4000000, 10, 10), crs="EPSG:32633", fill_value_default=-9999
+        )
+
+    @pytest.mark.parametrize("axis", ["x", "y"])
+    @pytest.mark.parametrize("offset", [-0.7, -0.5, -0.3, -0.001, 0.001, 0.25, 0.3, 1 / 3, 0.5, 0.7])
+    @pytest.mark.parametrize("method", [Resampling.nearest, Resampling.bilinear, Resampling.cubic])
+    def test_fractional_offset(self, source, axis, offset, method):
+        dx, dy = (offset, 0) if axis == "x" else (0, offset)
+        dst = source.transform * Affine.translation(dx, dy)
+        expected = np.empty((2, 8, 8), dtype=np.float32)
+        for band, out in zip(source.values, expected):
+            rasterio.warp.reproject(
+                band,
+                out,
+                src_transform=source.transform,
+                src_crs=source.crs,
+                dst_transform=dst,
+                dst_crs=source.crs,
+                resampling=method,
+                src_nodata=source.fill_value_default,
+                dst_nodata=source.fill_value_default,
+            )
+
+        result = read.read_reproject(
+            source,
+            dst_crs=source.crs,
+            dst_transform=dst,
+            window_out=rasterio.windows.Window(0, 0, 8, 8),
+            resampling=method,
+        )
+        np.testing.assert_allclose(result.values, expected)
+
+    @pytest.mark.parametrize("dx, dy", [(2, -1), (-1, 2), (0, 0)])
+    @pytest.mark.parametrize("noise", [-1e-4, 0, 1e-4])
+    def test_aligned_offset(self, source, dx, dy, noise, monkeypatch):
+        def unexpected_warp(*args, **kwargs):
+            pytest.fail("Aligned grids should use a window read")
+
+        monkeypatch.setattr(rasterio.warp, "reproject", unexpected_warp)
+        dst = source.transform * Affine.translation(dx + noise, dy - noise)
+        result = read.read_reproject(
+            source, dst_crs=source.crs, dst_transform=dst, window_out=rasterio.windows.Window(0, 0, 8, 8)
+        )
+        expected = read.read_from_window(source, rasterio.windows.Window(dx, dy, 8, 8))
+        np.testing.assert_array_equal(result.values, expected.values)
+        assert result.transform == expected.transform
 
 
 class TestReadReprojectLike:
